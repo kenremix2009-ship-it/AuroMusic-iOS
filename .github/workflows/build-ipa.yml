@@ -1,0 +1,77 @@
+name: Build Auro Music IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    name: Build iOS IPA (macOS Xcode)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack AuroMusic source bundle
+        run: |
+          unzip -o AuroMusic-Complete.zip -x ".github/*"
+          ls -la
+
+      - name: Select latest Xcode
+        run: |
+          XCODE_PATH=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Using Xcode at: $XCODE_PATH"
+          sudo xcode-select -s "$XCODE_PATH/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project AuroMusic.xcodeproj \
+            -scheme AuroMusic \
+            -clonedSourcePackagesDirPath SourcePackages
+
+      - name: Build unsigned AuroMusic.app (arm64 iphoneos)
+        run: |
+          xcodebuild build \
+            -project AuroMusic.xcodeproj \
+            -scheme AuroMusic \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            -clonedSourcePackagesDirPath SourcePackages \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+      - name: Package AuroMusic.ipa
+        run: |
+          mkdir -p build/ipa/Payload
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/AuroMusic.app"
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../AuroMusic.ipa Payload
+          ls -lh ../AuroMusic.ipa
+
+      - name: Upload AuroMusic.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuroMusic-iOS-IPA
+          path: build/AuroMusic.ipa
+          retention-days: 30
